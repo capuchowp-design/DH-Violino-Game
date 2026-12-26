@@ -8,10 +8,22 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<script>
+/* Modo leve (padrão Violino/Piano): automático em aparelho fraco, botão ⚡ ou ?lite=1 */
+window.LITE=(function(){try{
+  var q=new URLSearchParams(location.search).get('lite');
+  if(q==='1')return true; if(q==='0')return false;
+  var saved=localStorage.getItem('violino-game-lite');
+  if(saved==='1')return true; if(saved==='0')return false;
+  return (navigator.deviceMemory&&navigator.deviceMemory<=2)||(navigator.hardwareConcurrency&&navigator.hardwareConcurrency<=4);
+}catch(e){return false;}})();
+if(window.LITE)document.documentElement.classList.add('lite');
+</script>
 <script src="vendor/Tone.js"></script>
 <script>window.Tone||document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"><\/script>')</script>
 <script src="pro-config.js"></script>
 <style>
+html.lite *,html.lite *::before,html.lite *::after{animation:none!important;transition:none!important;backdrop-filter:none!important;box-shadow:none!important;text-shadow:none!important}
 :root{--gold:#f2a03d;--gold2:#ffe2b8;--gold3:#9a5a1c;--bg:#0d0806;--card:#190f08;--line:#3d2616;--txt:#f6efdc;--mut:#a89d83;--ok:#4be3b5;--bad:#ff6b6b}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;overflow:hidden;overscroll-behavior:none;touch-action:manipulation;-webkit-user-select:none;user-select:none}
@@ -133,6 +145,8 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   <button class="big alt" id="bPro">⭐ Pro</button>
   <button class="big alt" id="bSet">⚙ Configurações</button>
   <button class="big alt" id="bHow">❓ Como jogar</button>
+  <button class="big alt" id="bLite">⚡ Modo leve</button>
+  <button class="big alt" id="bOffline">⬇ Baixar áudios para usar offline</button>
   <div class="foot">Hinos 1 a 480 · soprano, contralto, tenor e baixo</div>
 </div>
 
@@ -636,7 +650,7 @@ function initAudio(){
     if(!window.Tone){AU.mode='none';setBadge();AU.promise=Promise.resolve();return AU.promise;}
     AU.promise=(async()=>{
         let out=Tone.getDestination();
-        try{const lim=new Tone.Limiter(-1).connect(out);const rev=new Tone.Reverb({decay:2,preDelay:.012,wet:.14}).connect(lim);await rev.generate();out=rev;}catch(e){}
+        try{const lim=new Tone.Limiter(-1).connect(out);out=lim;if(!window.LITE){const rev=new Tone.Reverb({decay:2,preDelay:.012,wet:.14}).connect(lim);await rev.generate();out=rev;}}catch(e){}
         AU.out=out;
         const job=(async()=>{for(const b of SAMPLE_BASES){try{const s=await loadSampler(b,out);AU.sampler=s;AU.mode='trumpet';AU.ready=true;applyVol();
                 if(AU.synth){const o=AU.synth;setTimeout(()=>{try{o.releaseAll();o.dispose();}catch(e){}},2500);AU.synth=null;}setBadge();return true;}catch(e){}}return false;})();
@@ -694,7 +708,7 @@ function lockPortrait(){try{const o=screen.orientation;if(o&&o.lock)o.lock('port
 lockPortrait();document.addEventListener('click',lockPortrait,{once:true});document.addEventListener('visibilitychange',()=>{if(!document.hidden)lockPortrait();});
 /* ---------- jogo ---------- */
 let cH,xH,cS,xS,dpr=1,rafId=0,pumpId=0,wake=null;
-function sizeCanvases(){dpr=Math.min(window.devicePixelRatio||1,2.5);
+function sizeCanvases(){dpr=Math.min(window.devicePixelRatio||1,window.LITE?1.5:2.5);
     ['cStaff','cFb'].forEach(id=>{const c=$(id),r=c.getBoundingClientRect();c.width=Math.max(2,Math.round(r.width*dpr));c.height=Math.max(2,Math.round(r.height*dpr));});
     cS=$('cStaff');xS=cS.getContext('2d');}
 window.addEventListener('resize',()=>{if($('sGame').classList.contains('on')&&G.state!=='idle')sizeCanvases();});
@@ -816,6 +830,7 @@ fbEl.addEventListener('contextmenu',e=>e.preventDefault());
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('sGame').classList.contains('on'))pauseGame();});
 
 /* ---------- desenho ---------- */
+let _lastDraw=0; /* modo leve: desenho a ~30 quadros/s; lógica/acerto continuam a cada quadro */
 function frame(){
     if(!G||G.state!=='play')return;
     const t=tNow();
@@ -823,7 +838,7 @@ function frame(){
     checkPosition(t);
     const maxW=.22*HW();
     G.chart.forEach(n=>{ if(n.st===0&&t>n.t+maxW){n.st=2;G.misses++;G.combo=0;G.pops.push({txt:'Errou',c:'#ff6b6b',t});updateHud();} });
-    drawFb(t);drawStaff(t);
+    const _now=performance.now();if(!window.LITE||_now-_lastDraw>=33){_lastDraw=_now;drawFb(t);drawStaff(t);}
     $('gProg').style.width=Math.max(0,Math.min(100,t/G.end*100))+'%';
     const rest=G.cdEnd-t;$('cdn').textContent=rest>0?Math.ceil(rest):'';
     if(t>G.end){finishGame();return;}
@@ -840,7 +855,7 @@ function drawFb(t){
     c.fillStyle='#24150d';c.fillRect(W*.03,yN,W*.94,H-yN);
     c.fillStyle='#ead9bd';c.fillRect(W*.03,yN-4,W*.94,5);
     // fitas azuis (como nos violinos de iniciante): faixas atravessando o braço
-    c.strokeStyle='#2fb4ff';c.lineWidth=3;c.shadowColor='#2fb4ff';c.shadowBlur=6;
+    c.strokeStyle='#2fb4ff';c.lineWidth=3;c.shadowColor='#2fb4ff';c.shadowBlur=window.LITE?0:(6);
     for(const o of [1.5,4.5,7.5]){const y=g.yo(o);c.beginPath();c.moveTo(W*.03,y);c.lineTo(W*.97,y);c.stroke();}
     c.shadowBlur=0;
     const CS=['#c58a3d','#cfd3d6','#d9dde0','#eef1f3'],NM=['Sol','Ré','Lá','Mi'];
@@ -1233,6 +1248,39 @@ if('serviceWorker' in navigator&&location.protocol!=='file:'){navigator.serviceW
 setTimeout(()=>{try{initAudio();}catch(e){}},1200);
 proInit();
 
+</script>
+<script>
+/* Modo leve: botão ⚡ guarda a escolha e reinicia (sem o ?lite= da visita) */
+(function(){var b=document.getElementById('bLite');if(!b)return;
+  b.textContent=window.LITE?'⚡ Modo leve: ligado':'⚡ Modo leve: desligado';
+  b.title=window.LITE?'Modo leve ligado (celular fraco) — tocar para desligar':'Modo leve desligado — tocar para ligar';
+  b.onclick=function(){try{localStorage.setItem('violino-game-lite',window.LITE?'0':'1');}catch(e){}
+    try{var u=new URL(location.href);u.searchParams.delete('lite');location.href=u.toString();}catch(e){location.reload();}};})();
+</script>
+<script>
+/* Baixar áudios para usar offline (PWA): guarda os sons do app no Cache Storage.
+   No APK os sons já vão dentro do app; aqui é para a versão web instalada. */
+(function(){var b=document.getElementById('bOffline');if(!b)return;
+  var FILES=["samples/violin/index.json", "samples/violin/A3.mp3", "samples/violin/A4.mp3", "samples/violin/A5.mp3", "samples/violin/A6.mp3", "samples/violin/C4.mp3", "samples/violin/C5.mp3", "samples/violin/C6.mp3", "samples/violin/C7.mp3", "samples/violin/E4.mp3", "samples/violin/E5.mp3", "samples/violin/E6.mp3", "samples/violin/G3.mp3", "samples/violin/G4.mp3", "samples/violin/G5.mp3", "samples/violin/G6.mp3"],CACHE='dh-violino-game-audios-v1';
+  var native=false;try{var C=window.Capacitor;native=!!(C&&C.isNativePlatform&&C.isNativePlatform());}catch(e){}
+  if(native){b.textContent='✓ Áudios já estão no app';b.disabled=true;return;}
+  if(!('caches' in window)){b.textContent='⬇ Áudios offline (não suportado aqui)';b.disabled=true;return;}
+  function label(done){b.textContent=done>=FILES.length?'✓ Áudios offline ('+FILES.length+'/'+FILES.length+')':'⬇ Baixar áudios para usar offline';}
+  caches.open(CACHE).then(function(c){return Promise.all(FILES.map(function(f){return c.match(f);}));})
+    .then(function(r){label(r.filter(Boolean).length);}).catch(function(){});
+  b.onclick=function(){b.disabled=true;
+    if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(function(){});
+    caches.open(CACHE).then(function(c){var done=0,ok=0,i=0;
+      function next(){if(i>=FILES.length)return Promise.resolve();var f=FILES[i++];
+        return c.match(f).then(function(hit){if(hit){ok++;done++;b.textContent='⬇ Áudios: '+done+'/'+FILES.length;return next();}
+          return fetch(f).then(function(r){if(!r.ok)throw new Error(r.status);return c.put(f,r);})
+            .then(function(){ok++;}).catch(function(){})
+            .then(function(){done++;b.textContent='⬇ Áudios: '+done+'/'+FILES.length;return next();});});}
+      return Promise.all([next(),next(),next(),next()]).then(function(){
+        b.disabled=false;
+        b.textContent=ok>=FILES.length?'✓ Áudios offline ('+FILES.length+'/'+FILES.length+')':'⚠ Áudios: '+ok+'/'+FILES.length+' — tocar para tentar de novo';});
+    }).catch(function(){b.disabled=false;b.textContent='⚠ Não deu para baixar — tocar de novo';});};
+})();
 </script>
 </body>
 </html>
